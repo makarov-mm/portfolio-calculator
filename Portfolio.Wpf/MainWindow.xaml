@@ -1,0 +1,125 @@
+<Window x:Class="Portfolio.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Portfolio Viewer"
+        Height="720" Width="1000"
+        WindowStartupLocation="CenterScreen">
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Controls -->
+        <WrapPanel Grid.Row="0" VerticalAlignment="Center">
+            <TextBlock Text="Investor" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <ComboBox Width="160"
+                      Margin="0,0,24,0"
+                      ItemsSource="{Binding Investors}"
+                      SelectedItem="{Binding SelectedInvestor}" />
+
+            <TextBlock Text="Reference date" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <DatePicker Width="140"
+                        SelectedDate="{Binding ReferenceDate}" />
+        </WrapPanel>
+
+        <!-- Summary -->
+        <Border Grid.Row="1"
+                Margin="0,16,0,16"
+                Padding="12"
+                Background="#F5F5F7"
+                CornerRadius="6">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Total portfolio value:" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding TotalValueText}"
+                               FontSize="18"
+                               FontWeight="Bold"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="Look-through exposure by asset class:"
+                           Foreground="#666666"
+                           Margin="0,8,0,4" />
+                <ItemsControl ItemsSource="{Binding Categories}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="White"
+                                    BorderBrush="#DDDDDD"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8,4"
+                                    Margin="0,0,8,0">
+                                <TextBlock>
+                                    <Run Text="{Binding Category, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" " /><Run Text="{Binding ValueText, Mode=OneWay}" /><Run Text=" (" /><Run Text="{Binding ShareText, Mode=OneWay}" /><Run Text=", " /><Run Text="{Binding Count, Mode=OneWay}" /><Run Text=" positions)" />
+                                </TextBlock>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <!-- Holdings tree -->
+        <TreeView Grid.Row="2"
+                  ItemsSource="{Binding RootNodes}"
+                  Grid.IsSharedSizeScope="True"
+                  VirtualizingStackPanel.IsVirtualizing="True"
+                  VirtualizingStackPanel.VirtualizationMode="Recycling"
+                  ScrollViewer.CanContentScroll="True">
+            <TreeView.ItemContainerStyle>
+                <Style TargetType="TreeViewItem">
+                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                </Style>
+            </TreeView.ItemContainerStyle>
+            <TreeView.ItemTemplate>
+                <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" MinWidth="180" />
+                            <ColumnDefinition Width="Auto" MinWidth="140" SharedSizeGroup="Detail" />
+                            <ColumnDefinition Width="Auto" MinWidth="130" SharedSizeGroup="Value" />
+                            <ColumnDefinition Width="Auto" MinWidth="90" SharedSizeGroup="Share" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="{Binding Title}" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsFund}" Value="True">
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Detail}"
+                                   Foreground="#888888"
+                                   Margin="16,0,0,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding ValueText}"
+                                   Margin="16,0,0,0"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3"
+                                   Text="{Binding ShareText}"
+                                   Margin="16,0,0,0"
+                                   HorizontalAlignment="Right"
+                                   Foreground="#666666"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </HierarchicalDataTemplate>
+            </TreeView.ItemTemplate>
+        </TreeView>
+    </Grid>
+</Window>

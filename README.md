@@ -1,1 +1,125 @@
-# portfolio-viewer
+# Portfolio Calculator
+
+A small C# console and Windows (WPF) application that calculates the value of an investor's portfolio for a given reference date.
+
+The portfolio may contain stocks, real estate investments and funds. Funds can contain other investments, including nested funds.
+
+![Screenshot](screenshot.png)
+
+## Requirements
+
+- .NET 8 SDK
+
+## Project structure
+
+```text
+Portfolio/
+  Application/        Portfolio calculation logic
+  Domain/             Domain models and repository interface
+  Infrastructure/     CSV loading and data lookup implementation
+  Data/               Input CSV files
+  Program.cs          Console application entry point
+
+Portfolio.Tests/
+  PortfolioCalculatorTests.cs
+
+Portfolio.Wpf/
+  ViewModels/         Presentation logic (selection, breakdown, formatting)
+  Mvvm/               INotifyPropertyChanged base type
+  MainWindow.xaml     Investor/date selection and expandable holdings tree
+  App.xaml            Application entry point
+```
+
+## Input files
+
+The application reads three semicolon-separated CSV files:
+
+- `Investments.csv` — assigns investors and funds to their investments.
+- `Transactions.csv` — contains investment transactions.
+- `Quotes.csv` — contains historical stock prices.
+
+By default, the application expects the `Data` directory to be available next to the compiled executable. The project file copies the CSV files from `Portfolio/Data` to the output directory during build.
+
+A custom data directory can also be passed as the first command-line argument.
+
+## Build
+
+From the repository root:
+
+```bash
+dotnet restore
+dotnet build Portfolio.sln
+```
+
+## Run
+
+Using the default data directory:
+
+```bash
+dotnet run --project Portfolio
+```
+
+After the application starts, enter one query per line in the following format:
+
+```text
+yyyy-MM-dd;InvestorId
+```
+
+Example:
+
+```text
+2020-06-01;Investor1
+```
+
+The application prints one portfolio value per input line. An empty line terminates the program.
+
+## Run tests
+
+```bash
+dotnet test Portfolio.sln
+```
+
+## Desktop viewer (WPF)
+
+`Portfolio.Wpf` is an optional desktop front-end built on the same calculation core. It targets `net8.0-windows` and requires Windows.
+
+Pick an investor and a reference date. The window shows the total portfolio value, a look-through exposure summary by asset class, and an expandable tree of holdings built on the same calculation core.
+
+The tree mirrors the actual ownership structure. The top level lists the investor's direct holdings and one node per fund they own. When the same fund is held through several positions, that fund appears once and expands into its individual positions; each position then expands into the fund's underlying investments. Children are loaded lazily, so a fund is only resolved when opened. Every node shows its weighted value and its share of the portfolio, and the children of any node sum back to that node's value. A collapsed tree therefore shows holdings at fund level; expanding reveals the look-through down to individual stocks and real estate.
+
+Run it with:
+
+```bash
+dotnet run --project Portfolio.Wpf
+```
+
+The same three CSV files are reused: the project links them from `Portfolio/Data` and copies them to its output directory.
+
+## Calculation rules
+
+The portfolio value is calculated using all transactions up to and including the reference date.
+
+For stocks, the value is calculated as:
+
+```text
+number of shares * latest available stock price on or before the reference date
+```
+
+For real estate investments, the value is calculated as the sum of all `Estate` and `Building` transactions up to the reference date.
+
+For funds, the value is calculated as:
+
+```text
+owned percentage share * total value of the fund's contained investments
+```
+
+Nested funds are supported. Circular fund references are detected and rejected.
+
+## Implementation notes
+
+- Monetary and numeric values are handled with `decimal`.
+- Dates are parsed using the `yyyy-MM-dd` format.
+- CSV files are parsed using `;` as separator and invariant culture.
+- Transactions and quotes are grouped and sorted during loading to make date-based lookup efficient.
+- If an investor, investment, transaction or quote cannot be found, the missing part contributes `0` to the final portfolio value.
+- Fund percentages are treated as decimal ratios as provided by the input data, for example `0.25` means 25%.
