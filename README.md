@@ -123,3 +123,9 @@ Nested funds are supported. Circular fund references are detected and rejected.
 - Transactions and quotes are grouped and sorted during loading to make date-based lookup efficient.
 - If an investor, investment, transaction or quote cannot be found, the missing part contributes `0` to the final portfolio value.
 - Fund percentages are treated as decimal ratios as provided by the input data, for example `0.25` means 25%.
+
+## Support
+
+If you found this project interesting or useful, you can support my work:
+
+[![GitHub Sponsors](https://img.shields.io/github/sponsors/makarov-mm?style=flat&logo=github)](https://github.com/sponsors/makarov-mm)
