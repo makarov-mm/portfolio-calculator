@@ -1,9 +1,18 @@
 <Window x:Class="Portfolio.Wpf.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:Portfolio.Wpf.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="Portfolio Viewer"
         Height="720" Width="1000"
         WindowStartupLocation="CenterScreen">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="VisibleWhenTrue" />
+    </Window.Resources>
 
     <Grid Margin="16">
         <Grid.RowDefinitions>
@@ -21,8 +30,7 @@
                       SelectedItem="{Binding SelectedInvestor}" />
 
             <TextBlock Text="Reference date" VerticalAlignment="Center" Margin="0,0,8,0" />
-            <DatePicker Width="140"
-                        SelectedDate="{Binding ReferenceDate}" />
+            <DatePicker Width="140" SelectedDate="{Binding ReferenceDate}" />
         </WrapPanel>
 
         <!-- Summary -->
@@ -40,6 +48,11 @@
                                Margin="8,0,0,0"
                                VerticalAlignment="Center" />
                 </StackPanel>
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="#B00020"
+                           Margin="0,8,0,0"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding HasError, Converter={StaticResource VisibleWhenTrue}}" />
                 <TextBlock Text="Look-through exposure by asset class:"
                            Foreground="#666666"
                            Margin="0,8,0,4" />
@@ -50,7 +63,7 @@
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
-                        <DataTemplate>
+                        <DataTemplate DataType="{x:Type vm:CategorySummaryViewModel}">
                             <Border Background="White"
                                     BorderBrush="#DDDDDD"
                                     BorderThickness="1"
@@ -80,7 +93,7 @@
                 </Style>
             </TreeView.ItemContainerStyle>
             <TreeView.ItemTemplate>
-                <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                <HierarchicalDataTemplate DataType="{x:Type vm:PortfolioNodeViewModel}" ItemsSource="{Binding Children}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" MinWidth="180" />

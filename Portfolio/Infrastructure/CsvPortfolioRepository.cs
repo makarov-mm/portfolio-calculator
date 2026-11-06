@@ -3,244 +3,109 @@ using Portfolio.Domain;
 
 namespace Portfolio.Infrastructure;
 
+/// <summary>
+/// Loads Investments.csv, Transactions.csv and Quotes.csv from a directory
+/// into lookups keyed for the calculator's queries.
+/// </summary>
 public sealed class CsvPortfolioRepository : IPortfolioRepository
 {
-    private readonly Dictionary<string, List<Investment>> _investmentsByOwner;
-    private readonly Dictionary<string, Transaction[]> _transactionsByInvestment;
-    private readonly Dictionary<string, Quote[]> _quotesByIsin;
+    private readonly Dictionary<string, Investment[]> _investmentsByOwner;
+    private readonly Dictionary<string, TransactionLedger> _ledgers;
+    private readonly Dictionary<string, (DateOnly[] Dates, Quote[] Quotes)> _quotesByIsin;
 
     private CsvPortfolioRepository(
-        Dictionary<string, List<Investment>> investmentsByOwner,
-        Dictionary<string, Transaction[]> transactionsByInvestment,
-        Dictionary<string, Quote[]> quotesByIsin)
+        Dictionary<string, Investment[]> investmentsByOwner,
+        Dictionary<string, TransactionLedger> ledgers,
+        Dictionary<string, (DateOnly[], Quote[])> quotesByIsin)
     {
         _investmentsByOwner = investmentsByOwner;
-        _transactionsByInvestment = transactionsByInvestment;
+        _ledgers = ledgers;
         _quotesByIsin = quotesByIsin;
-    }
-    
-    public static CsvPortfolioRepository Load(string dataDirectory)
-    {
-        return new CsvPortfolioRepository(
-            LoadInvestments(Path.Combine(dataDirectory, "Investments.csv")),
-            LoadTransactions(Path.Combine(dataDirectory, "Transactions.csv")),
-            LoadQuotes(Path.Combine(dataDirectory, "Quotes.csv")));
-    }
 
-    public IReadOnlyList<Investment> GetInvestmentsByOwner(string ownerId)
-    {
-        return _investmentsByOwner.TryGetValue(ownerId, out List<Investment>? investments)
-            ? investments
-            : Array.Empty<Investment>();
+        HashSet<string> fundIds = investmentsByOwner.Values
+            .SelectMany(investments => investments)
+            .OfType<FundInvestment>()
+            .Select(fund => fund.FundId)
+            .ToHashSet(StringComparer.Ordinal);
+        InvestorIds = investmentsByOwner.Keys
+            .Where(ownerId => !fundIds.Contains(ownerId))
+            .Order(NaturalStringComparer.Instance)
+            .ToArray();
     }
 
-    public IReadOnlyList<Transaction> GetTransactions(string investmentId, DateOnly upTo)
+    public static CsvPortfolioRepository Load(string dataDirectory) => new(
+        LoadInvestments(Path.Combine(dataDirectory, "Investments.csv")),
+        LoadTransactions(Path.Combine(dataDirectory, "Transactions.csv")),
+        LoadQuotes(Path.Combine(dataDirectory, "Quotes.csv")));
+
+    public IReadOnlyList<string> InvestorIds { get; }
+
+    public IReadOnlyList<Investment> GetInvestmentsByOwner(string ownerId) =>
+        _investmentsByOwner.GetValueOrDefault(ownerId, []);
+
+    public decimal GetTransactionTotal(string investmentId, TransactionType type, DateOnly upTo) =>
+        _ledgers.TryGetValue(investmentId, out TransactionLedger? ledger) ? ledger.TotalUpTo(type, upTo) : 0m;
+
+    public Quote? GetLatestQuote(string isin, DateOnly onOrBefore)
     {
-        if (!_transactionsByInvestment.TryGetValue(investmentId, out Transaction[]? transactions))
-            return Array.Empty<Transaction>();
-
-        int lastIndex = LastIndexOnOrBefore(transactions, upTo);
-
-        return lastIndex < 0
-            ? Array.Empty<Transaction>()
-            : new ArraySegment<Transaction>(transactions, 0, lastIndex + 1);
-    }
-
-    public Quote? GetLatestPrice(string isin, DateOnly onOrBefore)
-    {
-        if (!_quotesByIsin.TryGetValue(isin, out Quote[]? quotes))
+        if (!_quotesByIsin.TryGetValue(isin, out (DateOnly[] Dates, Quote[] Quotes) series))
             return null;
 
-        int low = 0;
-        int high = quotes.Length - 1;
-        int result = -1;
+        int index = TransactionLedger.LastIndexOnOrBefore(series.Dates, onOrBefore);
+        return index < 0 ? null : series.Quotes[index];
+    }
 
-        while (low <= high)
-        {
-            int middle = low + (high - low) / 2;
-
-            if (quotes[middle].Date <= onOrBefore)
+    private static Dictionary<string, Investment[]> LoadInvestments(string path) =>
+        CsvFile.Read(path, columns: 6)
+            .Select(row =>
             {
-                result = middle;
-                low = middle + 1;
-            }
-            else
-            {
-                high = middle - 1;
-            }
-        }
+                string ownerId = row[0], investmentId = row[1];
+                Investment investment = row[2] switch
+                {
+                    "Stock" => new StockInvestment(ownerId, investmentId, Required(row, 3, "ISIN")),
+                    "RealEstate" => new RealEstateInvestment(ownerId, investmentId, Required(row, 4, "city")),
+                    "Fonds" => new FundInvestment(ownerId, investmentId, Required(row, 5, "fund")),
+                    var type => throw row.Error($"unknown investment type '{type}'."),
+                };
+                return investment;
+            })
+            .GroupBy(investment => investment.OwnerId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
 
-        return result < 0 ? null : quotes[result];
-    }
+    private static Dictionary<string, TransactionLedger> LoadTransactions(string path) =>
+        CsvFile.Read(path, columns: 4)
+            .Select(row => new Transaction(row[0], ParseTransactionType(row, 1), ParseDate(row, 2), ParseDecimal(row, 3)))
+            .GroupBy(transaction => transaction.InvestmentId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => new TransactionLedger(group), StringComparer.Ordinal);
 
-    public IReadOnlyList<string> GetInvestorIds()
-    {
-        HashSet<string> fundOwnerIds = _investmentsByOwner.Values
-            .SelectMany(investments => investments)
-            .Where(investment => investment is { Type: InvestmentType.Fund, FundOwnerId: not null })
-            .Select(investment => investment.FundOwnerId!)
-            .ToHashSet(StringComparer.Ordinal);
+    private static Dictionary<string, (DateOnly[], Quote[])> LoadQuotes(string path) =>
+        CsvFile.Read(path, columns: 3)
+            .Select(row => new Quote(row[0], ParseDate(row, 1), ParseDecimal(row, 2)))
+            .GroupBy(quote => quote.Isin, StringComparer.Ordinal)
+            .ToDictionary(
+                group => group.Key,
+                group =>
+                {
+                    Quote[] quotes = group.OrderBy(quote => quote.Date).ToArray();
+                    return (quotes.Select(quote => quote.Date).ToArray(), quotes);
+                },
+                StringComparer.Ordinal);
 
-        return _investmentsByOwner.Keys
-            .Where(ownerId => !fundOwnerIds.Contains(ownerId))
-            .OrderBy(SortKey)
-            .ThenBy(ownerId => ownerId, StringComparer.Ordinal)
-            .ToList();
+    private static string Required(CsvRow row, int column, string what) =>
+        row[column].Length > 0 ? row[column] : throw row.Error($"missing {what}.");
 
-        static int SortKey(string id)
-        {
-            int i = 0;
-            while (i < id.Length && !char.IsDigit(id[i])) i++;
-            return i < id.Length && int.TryParse(id.AsSpan(i), out int number) ? number : int.MaxValue;
-        }
-    }
+    private static TransactionType ParseTransactionType(CsvRow row, int column) =>
+        Enum.TryParse(row[column], ignoreCase: false, out TransactionType type)
+            ? type
+            : throw row.Error($"unknown transaction type '{row[column]}'.");
 
-    private static Dictionary<string, List<Investment>> LoadInvestments(string path)
-    {
-        var result = new Dictionary<string, List<Investment>>(StringComparer.Ordinal);
+    private static DateOnly ParseDate(CsvRow row, int column) =>
+        DateOnly.TryParseExact(row[column], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+            ? date
+            : throw row.Error($"invalid date '{row[column]}'.");
 
-        foreach (CsvRow row in ReadCsv(path, expectedColumns: 6))
-        {
-            var investment = new Investment(
-                OwnerId: row.Columns[0],
-                InvestmentId: row.Columns[1],
-                Type: ParseInvestmentType(row.Columns[2], row),
-                Isin: NullIfEmpty(row.Columns[3]),
-                City: NullIfEmpty(row.Columns[4]),
-                FundOwnerId: NullIfEmpty(row.Columns[5]));
-
-            AddToLookup(result, investment.OwnerId, investment);
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, Transaction[]> LoadTransactions(string path)
-    {
-        var grouped = new Dictionary<string, List<Transaction>>(StringComparer.Ordinal);
-
-        foreach (CsvRow row in ReadCsv(path, expectedColumns: 4))
-        {
-            var transaction = new Transaction(
-                InvestmentId: row.Columns[0],
-                Type: row.Columns[1],
-                Date: ParseDate(row.Columns[2], row),
-                Value: ParseDecimal(row.Columns[3], row));
-
-            AddToLookup(grouped, transaction.InvestmentId, transaction);
-        }
-
-        return grouped.ToDictionary(
-            pair => pair.Key,
-            pair => pair.Value.OrderBy(t => t.Date).ToArray(),
-            StringComparer.Ordinal);
-    }
-
-    private static Dictionary<string, Quote[]> LoadQuotes(string path)
-    {
-        var result = new Dictionary<string, List<Quote>>(StringComparer.Ordinal);
-
-        foreach (CsvRow row in ReadCsv(path, expectedColumns: 3))
-        {
-            var quote = new Quote(
-                Isin: row.Columns[0],
-                Date: ParseDate(row.Columns[1], row),
-                PricePerShare: ParseDecimal(row.Columns[2], row));
-
-            AddToLookup(result, quote.Isin, quote);
-        }
-
-        return result.ToDictionary(
-            pair => pair.Key,
-            pair => pair.Value.OrderBy(q => q.Date).ToArray(),
-            StringComparer.Ordinal);
-    }
-
-    private static IEnumerable<CsvRow> ReadCsv(string path, int expectedColumns)
-    {
-        using var reader = new StreamReader(path);
-        _ = reader.ReadLine();
-        int lineNumber = 1;
-
-        while (reader.ReadLine() is { } line)
-        {
-            lineNumber++;
-
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            string[] columns = line.Split(';', StringSplitOptions.TrimEntries);
-
-            if (columns.Length != expectedColumns)
-                throw new InvalidDataException($"{Path.GetFileName(path)} line {lineNumber}: expected {expectedColumns} columns, got {columns.Length}.");
-
-            yield return new CsvRow(path, lineNumber, columns);
-        }
-    }
-
-    private static InvestmentType ParseInvestmentType(string value, CsvRow row)
-    {
-        return value switch
-        {
-            "Stock" => InvestmentType.Stock,
-            "RealEstate" => InvestmentType.RealEstate,
-            "Fonds" => InvestmentType.Fund,
-            _ => throw new InvalidDataException($"{Path.GetFileName(row.Path)} line {row.LineNumber}: unknown investment type '{value}'.")
-        };
-    }
-
-    private static DateOnly ParseDate(string value, CsvRow row)
-    {
-        if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date))
-            return date;
-
-        throw new InvalidDataException($"{Path.GetFileName(row.Path)} line {row.LineNumber}: invalid date '{value}'.");
-    }
-
-    private static decimal ParseDecimal(string value, CsvRow row)
-    {
-        if (decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number))
-            return number;
-
-        throw new InvalidDataException($"{Path.GetFileName(row.Path)} line {row.LineNumber}: invalid decimal value '{value}'.");
-    }
-
-    private static void AddToLookup<TKey, TValue>(Dictionary<TKey, List<TValue>> lookup, TKey key, TValue value)
-        where TKey : notnull
-    {
-        if (!lookup.TryGetValue(key, out List<TValue>? values))
-        {
-            values = [];
-            lookup.Add(key, values);
-        }
-
-        values.Add(value);
-    }
-
-    private static int LastIndexOnOrBefore(Transaction[] transactions, DateOnly date)
-    {
-        int low = 0;
-        int high = transactions.Length - 1;
-        int result = -1;
-
-        while (low <= high)
-        {
-            int middle = low + (high - low) / 2;
-
-            if (transactions[middle].Date <= date)
-            {
-                result = middle;
-                low = middle + 1;
-            }
-            else
-            {
-                high = middle - 1;
-            }
-        }
-
-        return result;
-    }
-
-    private static string? NullIfEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
-    private sealed record CsvRow(string Path, int LineNumber, string[] Columns);
+    private static decimal ParseDecimal(CsvRow row, int column) =>
+        decimal.TryParse(row[column], NumberStyles.Number, CultureInfo.InvariantCulture, out decimal value)
+            ? value
+            : throw row.Error($"invalid decimal value '{row[column]}'.");
 }

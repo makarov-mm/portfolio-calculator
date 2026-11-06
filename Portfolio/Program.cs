@@ -1,43 +1,37 @@
+// Reads "yyyy-MM-dd;InvestorId" queries from standard input, one per line,
+// and prints the investor's portfolio value on that date. An empty line ends
+// the program. The data directory defaults to Data/ next to the executable.
+using System.Globalization;
 using Portfolio.Application;
 using Portfolio.Infrastructure;
-using System.Globalization;
 
 string dataDirectory = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "Data");
-var repository = CsvPortfolioRepository.Load(dataDirectory);
-var calculator = new PortfolioCalculator(repository);
+var calculator = new PortfolioCalculator(CsvPortfolioRepository.Load(dataDirectory));
 
-while (Console.ReadLine() is { } line)
+while (Console.ReadLine() is { } line && !string.IsNullOrWhiteSpace(line))
 {
-    if (string.IsNullOrWhiteSpace(line))
-        break;
-
-    if (!TryReadQuery(line, out DateOnly date, out string investorId))
+    if (!TryParseQuery(line, out DateOnly date, out string investorId))
     {
         Console.Error.WriteLine($"Invalid input: '{line}'. Expected: yyyy-MM-dd;InvestorId");
         continue;
     }
 
-    decimal value = calculator.CalculatePortfolioValue(investorId, date);
-    Console.WriteLine(value.ToString("F2", CultureInfo.InvariantCulture));
+    Console.WriteLine(calculator.CalculatePortfolioValue(investorId, date).ToString("F2", CultureInfo.InvariantCulture));
 }
 
-static bool TryReadQuery(string line, out DateOnly date, out string investorId)
+static bool TryParseQuery(string line, out DateOnly date, out string investorId)
 {
     date = default;
     investorId = string.Empty;
 
     string[] parts = line.Split(';', 2, StringSplitOptions.TrimEntries);
-
     if (parts.Length != 2 || parts[1].Length == 0)
         return false;
 
-    if (!DateOnly.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
-        &&
-        !DateOnly.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
-    {
+    // Only the documented format: a lenient parse would read 01.06.2020 as January 6th.
+    if (!DateOnly.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date))
         return false;
-    }
-    
+
     investorId = parts[1];
     return true;
 }

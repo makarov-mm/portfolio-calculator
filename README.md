@@ -8,23 +8,20 @@ The portfolio may contain stocks, real estate investments and funds. Funds can c
 
 ## Requirements
 
-- .NET 8 SDK
+- .NET 11 SDK (C# 14)
 
 ## Project structure
 
 ```text
 Portfolio/
-  Application/        Portfolio calculation logic
-  Domain/             Domain models and repository interface
-  Infrastructure/     CSV loading and data lookup implementation
+  Application/        PortfolioCalculator: valuation, breakdowns, the holdings tree
+  Domain/             Investment types, transactions, quotes, repository interface, natural ordering
+  Infrastructure/     CSV loading, per-investment transaction ledgers, quote lookup
   Data/               Input CSV files
   Program.cs          Console application entry point
 
-Portfolio.Tests/
-  PortfolioCalculatorTests.cs
-
 Portfolio.Wpf/
-  ViewModels/         Presentation logic (selection, breakdown, formatting)
+  ViewModels/         Presentation logic (selection, exposure summary, lazy tree, formatting)
   Mvvm/               INotifyPropertyChanged base type
   MainWindow.xaml     Investor/date selection and expandable holdings tree
   App.xaml            Application entry point
@@ -47,8 +44,7 @@ A custom data directory can also be passed as the first command-line argument.
 From the repository root:
 
 ```bash
-dotnet restore
-dotnet build Portfolio.sln
+dotnet build Portfolio.slnx
 ```
 
 ## Run
@@ -71,17 +67,11 @@ Example:
 2020-06-01;Investor1
 ```
 
-The application prints one portfolio value per input line. An empty line terminates the program.
-
-## Run tests
-
-```bash
-dotnet test Portfolio.sln
-```
+The application prints one portfolio value per input line; a line that is not in this format is reported on standard error and skipped. An empty line terminates the program.
 
 ## Desktop viewer (WPF)
 
-`Portfolio.Wpf` is an optional desktop front-end built on the same calculation core. It targets `net8.0-windows` and requires Windows.
+`Portfolio.Wpf` is an optional desktop front-end built on the same calculation core. It targets `net11.0-windows` and requires Windows.
 
 Pick an investor and a reference date. The window shows the total portfolio value, a look-through exposure summary by asset class, and an expandable tree of holdings built on the same calculation core.
 
@@ -93,7 +83,7 @@ Run it with:
 dotnet run --project Portfolio.Wpf
 ```
 
-The same three CSV files are reused: the project links them from `Portfolio/Data` and copies them to its output directory.
+The same three CSV files are reused: the project links them from `Portfolio/Data` and copies them to its output directory. A different data directory can be passed as the first command-line argument. Money, percentages and the date picker all use German formatting (the data is in euros). If the data contains a circular fund reference, the window shows the error instead of a value.
 
 ## Calculation rules
 
@@ -118,9 +108,11 @@ Nested funds are supported. Circular fund references are detected and rejected.
 ## Implementation notes
 
 - Monetary and numeric values are handled with `decimal`.
-- Dates are parsed using the `yyyy-MM-dd` format.
-- CSV files are parsed using `;` as separator and invariant culture.
-- Transactions and quotes are grouped and sorted during loading to make date-based lookup efficient.
+- Dates are parsed using the `yyyy-MM-dd` format only.
+- CSV files are parsed using `;` as separator and invariant culture. Unknown investment or transaction types, missing ISIN/city/fund fields and malformed values are reported with file name and line number.
+- Investments are modelled as `StockInvestment`, `RealEstateInvestment` and `FundInvestment`; transaction types are an enum.
+- Each investment's transactions are kept in date order with running totals per type, so a "total up to date" lookup is a binary search; quotes are looked up the same way.
+- Within one valuation each fund is valued once, however many positions refer to it.
 - If an investor, investment, transaction or quote cannot be found, the missing part contributes `0` to the final portfolio value.
 - Fund percentages are treated as decimal ratios as provided by the input data, for example `0.25` means 25%.
 

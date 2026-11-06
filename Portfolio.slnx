@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Portfolio/Portfolio.csproj" />
+  <Project Path="Portfolio.Wpf/Portfolio.Wpf.csproj" />
+</Solution>

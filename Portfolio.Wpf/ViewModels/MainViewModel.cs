@@ -1,113 +1,103 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using Portfolio.Application;
 using Portfolio.Domain;
 using Portfolio.Wpf.Mvvm;
 
 namespace Portfolio.Wpf.ViewModels;
 
+/// <summary>Investor and date selection, the exposure summary and the holdings tree.</summary>
 public sealed class MainViewModel : ObservableObject
 {
-    private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("de-DE");
+    private static readonly DateTime DefaultReferenceDate = new(2020, 6, 1);
 
     private readonly PortfolioCalculator _calculator;
-
-    private string? _selectedInvestor;
-    private DateTime _referenceDate = new(2020, 6, 1);
-    private decimal _totalValue;
 
     public MainViewModel(IPortfolioRepository repository, PortfolioCalculator calculator)
     {
         _calculator = calculator;
-        Investors = new ObservableCollection<string>(repository.GetInvestorIds());
-        _selectedInvestor = Investors.FirstOrDefault();
+        Investors = new ObservableCollection<string>(repository.InvestorIds);
+        SelectedInvestor = Investors.FirstOrDefault();
+        ReferenceDate = DefaultReferenceDate;
         Recalculate();
     }
 
     public ObservableCollection<string> Investors { get; }
 
-    public ObservableCollection<PortfolioNodeViewModel> RootNodes { get; } = new();
+    public ObservableCollection<CategorySummaryViewModel> Categories { get; } = [];
 
-    public ObservableCollection<CategorySummaryViewModel> Categories { get; } = new();
+    public ObservableCollection<PortfolioNodeViewModel> RootNodes { get; } = [];
 
     public string? SelectedInvestor
     {
-        get => _selectedInvestor;
+        get => field;
         set
         {
-            if (SetField(ref _selectedInvestor, value))
+            if (SetProperty(ref field, value))
                 Recalculate();
         }
     }
 
-    public DateTime ReferenceDate
+    /// <summary>Null while the date picker is cleared; the last value stays in effect.</summary>
+    public DateTime? ReferenceDate
     {
-        get => _referenceDate;
+        get => field;
         set
         {
-            if (SetField(ref _referenceDate, value))
+            if (SetProperty(ref field, value) && value is not null)
                 Recalculate();
         }
     }
 
-    public string TotalValueText => _totalValue.ToString("C2", Culture);
+    public string TotalValueText
+    {
+        get => field;
+        private set => SetProperty(ref field, value);
+    } = Formatting.Money(0m);
+
+    /// <summary>Why the portfolio could not be valued (a circular fund), or null.</summary>
+    public string? ErrorMessage
+    {
+        get => field;
+        private set
+        {
+            if (SetProperty(ref field, value))
+                OnPropertyChanged(nameof(HasError));
+        }
+    }
+
+    public bool HasError => ErrorMessage is not null;
 
     private void Recalculate()
     {
         RootNodes.Clear();
         Categories.Clear();
+        ErrorMessage = null;
 
-        if (_selectedInvestor is null)
+        if (SelectedInvestor is not { } investorId || ReferenceDate is not { } selectedDate)
         {
-            _totalValue = 0m;
-            OnPropertyChanged(nameof(TotalValueText));
+            TotalValueText = Formatting.Money(0m);
             return;
         }
 
-        DateOnly referenceDate = DateOnly.FromDateTime(_referenceDate);
-
-        PortfolioBreakdown exposure = _calculator.CalculateBreakdown(
-            _selectedInvestor,
-            referenceDate,
-            BreakdownMode.LookThrough);
-
-        _totalValue = exposure.TotalValue;
-
-        foreach (IGrouping<InvestmentType, AssetLine> group in exposure.Lines
-                     .GroupBy(line => line.Type)
-                     .OrderBy(group => group.Key))
+        DateOnly date = DateOnly.FromDateTime(selectedDate);
+        try
         {
-            Categories.Add(new CategorySummaryViewModel(
-                group.Key,
-                group.Sum(line => line.Value),
-                group.Count(),
-                exposure.TotalValue,
-                Culture));
+            PortfolioBreakdown exposure = _calculator.CalculateBreakdown(investorId, date, BreakdownMode.LookThrough);
+            decimal total = exposure.TotalValue;
+            TotalValueText = Formatting.Money(total);
+
+            foreach (IGrouping<InvestmentType, AssetLine> group in exposure.Lines.GroupBy(line => line.Type).OrderBy(group => group.Key))
+                Categories.Add(new CategorySummaryViewModel(group.Key, group.Sum(line => line.Value), group.Count(), total));
+
+            IReadOnlyList<PortfolioNode> LoadChildren(string ownerId, decimal weight) => _calculator.GetChildren(ownerId, date, weight);
+
+            foreach (PortfolioNode node in _calculator.GetChildren(investorId, date, 1m).OrderBy(node => node.Title, NaturalStringComparer.Instance))
+                RootNodes.Add(new PortfolioNodeViewModel(node, total, LoadChildren));
         }
-
-        IReadOnlyList<PortfolioNode> ChildLoader(string ownerId, decimal weight) =>
-            _calculator.GetChildren(ownerId, referenceDate, weight);
-
-        foreach (PortfolioNode node in _calculator.GetChildren(_selectedInvestor, referenceDate, 1m)
-            .OrderBy(node =>
-            {
-                string title = node.Title;
-                int i = title.Length - 1;
-                while (i >= 0 && char.IsDigit(title[i])) i--;
-                return title[..(i + 1)];
-            })
-            .ThenBy(node =>
-            {
-                string title = node.Title;
-                int i = title.Length - 1;
-                while (i >= 0 && char.IsDigit(title[i])) i--;
-                string tail = title[(i + 1)..];
-                return int.TryParse(tail, out int number) ? number : 0;
-            }))
+        catch (InvalidOperationException exception)
         {
-            RootNodes.Add(new PortfolioNodeViewModel(node, exposure.TotalValue, Culture, ChildLoader));
+            TotalValueText = Formatting.Money(0m);
+            ErrorMessage = exception.Message;
         }
-
-        OnPropertyChanged(nameof(TotalValueText));
     }
 }

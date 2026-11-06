@@ -1,73 +1,65 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using Portfolio.Domain;
 using Portfolio.Wpf.Mvvm;
 
 namespace Portfolio.Wpf.ViewModels;
 
+/// <summary>
+/// A row of the holdings tree. A fund holding gets a placeholder child so
+/// the expander shows; its real children are loaded the first time it is
+/// expanded.
+/// </summary>
 public sealed class PortfolioNodeViewModel : ObservableObject
 {
     private readonly Func<string, decimal, IReadOnlyList<PortfolioNode>>? _loadChildren;
-    private readonly PortfolioNodeKind _kind;
-    private readonly string? _fundOwnerId;
+    private readonly string? _fundId;
     private readonly decimal _childWeight;
     private readonly decimal _total;
-    private readonly CultureInfo _culture;
-
-    private bool _isExpanded;
     private bool _childrenLoaded;
 
-    public PortfolioNodeViewModel(
-        PortfolioNode node,
-        decimal total,
-        CultureInfo culture,
-        Func<string, decimal, IReadOnlyList<PortfolioNode>> loadChildren)
+    public PortfolioNodeViewModel(PortfolioNode node, decimal total, Func<string, decimal, IReadOnlyList<PortfolioNode>> loadChildren)
     {
-        _kind = node.Kind;
-        _loadChildren = loadChildren;
-        _fundOwnerId = node.FundOwnerId;
-        _childWeight = node.ChildWeight;
         _total = total;
-        _culture = culture;
-
-        Category = CategoryLabel.For(node.Type);
         Title = node.Title;
         Value = node.Value;
-        ValueText = node.Value.ToString("C2", culture);
-        ShareText = (total == 0m ? 0m : node.Value / total).ToString("P2", culture);
+        ValueText = Formatting.Money(node.Value);
+        ShareText = Formatting.Share(node.Value, total);
         IsFund = node.Kind != PortfolioNodeKind.Leaf;
-
         Detail = node.Kind switch
         {
             PortfolioNodeKind.FundGroup => $"{node.Children.Count} positions",
-            PortfolioNodeKind.FundHolding => node.Percentage.ToString("P2", culture),
-            _ => node.Detail ?? string.Empty
+            PortfolioNodeKind.FundHolding => Formatting.Percent(node.Percentage),
+            _ => node.Detail ?? string.Empty,
         };
 
-        Children = new ObservableCollection<PortfolioNodeViewModel>();
+        switch (node.Kind)
+        {
+            case PortfolioNodeKind.FundGroup:
+                foreach (PortfolioNode holding in node.Children)
+                    Children.Add(new PortfolioNodeViewModel(holding, total, loadChildren));
+                _childrenLoaded = true;
+                break;
 
-        if (node.Kind == PortfolioNodeKind.FundGroup)
-        {
-            foreach (PortfolioNode holding in node.Children)
-                Children.Add(new PortfolioNodeViewModel(holding, total, culture, loadChildren));
-        }
-        else if (node.Kind == PortfolioNodeKind.FundHolding && _fundOwnerId is not null)
-        {
-            Children.Add(CreatePlaceholder());
+            case PortfolioNodeKind.FundHolding when node.FundId is { } fundId:
+                _loadChildren = loadChildren;
+                _fundId = fundId;
+                _childWeight = node.ChildWeight;
+                Children.Add(Placeholder());
+                break;
+
+            default:
+                _childrenLoaded = true;
+                break;
         }
     }
 
     private PortfolioNodeViewModel()
     {
-        Category = string.Empty;
         Title = "…";
-        Detail = string.Empty;
-        ValueText = string.Empty;
-        ShareText = string.Empty;
-        Children = new ObservableCollection<PortfolioNodeViewModel>();
+        Detail = ValueText = ShareText = string.Empty;
+        _childrenLoaded = true;
     }
 
-    public string Category { get; }
     public string Title { get; }
     public string Detail { get; }
     public decimal Value { get; }
@@ -75,29 +67,28 @@ public sealed class PortfolioNodeViewModel : ObservableObject
     public string ShareText { get; }
     public bool IsFund { get; }
 
-    public ObservableCollection<PortfolioNodeViewModel> Children { get; }
+    public ObservableCollection<PortfolioNodeViewModel> Children { get; } = [];
 
     public bool IsExpanded
     {
-        get => _isExpanded;
+        get => field;
         set
         {
-            if (SetField(ref _isExpanded, value) && value)
+            if (SetProperty(ref field, value) && value)
                 EnsureChildrenLoaded();
         }
     }
 
     private void EnsureChildrenLoaded()
     {
-        if (_childrenLoaded || _kind != PortfolioNodeKind.FundHolding || _loadChildren is null || _fundOwnerId is null)
+        if (_childrenLoaded || _loadChildren is null || _fundId is null)
             return;
 
         _childrenLoaded = true;
         Children.Clear();
-
-        foreach (PortfolioNode child in _loadChildren(_fundOwnerId, _childWeight))
-            Children.Add(new PortfolioNodeViewModel(child, _total, _culture, _loadChildren));
+        foreach (PortfolioNode child in _loadChildren(_fundId, _childWeight))
+            Children.Add(new PortfolioNodeViewModel(child, _total, _loadChildren));
     }
 
-    private static PortfolioNodeViewModel CreatePlaceholder() => new();
+    private static PortfolioNodeViewModel Placeholder() => new();
 }
