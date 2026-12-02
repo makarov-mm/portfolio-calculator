@@ -11,6 +11,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Investment.cs and Transaction.cs define the current typed domain model. -->
+    <Compile Remove="Domain\Models.cs" />
     <None Update="Data\*.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

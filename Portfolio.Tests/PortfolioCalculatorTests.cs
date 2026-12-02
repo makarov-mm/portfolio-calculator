@@ -17,32 +17,20 @@ public sealed class FakeRepository : IPortfolioRepository
     public IReadOnlyList<Investment> GetInvestmentsByOwner(string ownerId) =>
         _investments.Where(i => i.OwnerId == ownerId).ToList();
 
-    public IReadOnlyList<Transaction> GetTransactions(string investmentId, DateOnly upTo) =>
-        _transactions
-            .Where(t => t.InvestmentId == investmentId && t.Date <= upTo)
-            .OrderBy(t => t.Date)
-            .ToList();
+    public decimal GetTransactionTotal(string investmentId, TransactionType type, DateOnly upTo) =>
+        _transactions.Where(t => t.InvestmentId == investmentId && t.Type == type && t.Date <= upTo)
+            .Sum(t => t.Value);
 
-    public Quote? GetLatestPrice(string isin, DateOnly onOrBefore) =>
+    public Quote? GetLatestQuote(string isin, DateOnly onOrBefore) =>
         _quotes
             .Where(q => q.Isin == isin && q.Date <= onOrBefore)
             .OrderByDescending(q => q.Date)
             .FirstOrDefault();
 
-    public IReadOnlyList<string> GetInvestorIds()
-    {
-        HashSet<string> fundOwnerIds = _investments
-            .Where(i => i.Type == InvestmentType.Fund && i.FundOwnerId is not null)
-            .Select(i => i.FundOwnerId!)
-            .ToHashSet(StringComparer.Ordinal);
-
-        return _investments
-            .Select(i => i.OwnerId)
-            .Distinct()
-            .Where(ownerId => !fundOwnerIds.Contains(ownerId))
-            .OrderBy(ownerId => ownerId, StringComparer.Ordinal)
-            .ToList();
-    }
+    public IReadOnlyList<string> InvestorIds => _investments.Select(i => i.OwnerId)
+        .Except(_investments.OfType<FundInvestment>().Select(i => i.FundId))
+        .OrderBy(id => id, NaturalStringComparer.Instance)
+        .ToList();
 }
 
 public sealed class PortfolioCalculatorTests
@@ -53,8 +41,8 @@ public sealed class PortfolioCalculatorTests
     public void Stock_ValueIsSharesTimesLatestPrice()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "Inv1", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Shares, new DateOnly(2020, 1, 1), 10m));
+        repo.AddInvestment(new StockInvestment("Investor1", "Inv1", "ISIN1"));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Shares, new DateOnly(2020, 1, 1), 10m));
         repo.AddQuote("ISIN1", new DateOnly(2020, 5, 31), 100m);
 
         decimal result = Calculate(repo, "Investor1");
@@ -66,10 +54,10 @@ public sealed class PortfolioCalculatorTests
     public void Stock_UsesNetSharesBeforeReferenceDate()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "Inv1", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Shares, new DateOnly(2020, 1, 1), 10m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Shares, new DateOnly(2020, 3, 1), -3m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Shares, new DateOnly(2020, 6, 2), 100m));
+        repo.AddInvestment(new StockInvestment("Investor1", "Inv1", "ISIN1"));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Shares, new DateOnly(2020, 1, 1), 10m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Shares, new DateOnly(2020, 3, 1), -3m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Shares, new DateOnly(2020, 6, 2), 100m));
         repo.AddQuote("ISIN1", RefDate, 50m);
 
         decimal result = Calculate(repo, "Investor1");
@@ -81,8 +69,8 @@ public sealed class PortfolioCalculatorTests
     public void Stock_ReturnsZeroWhenNoQuoteExistsBeforeReferenceDate()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "Inv1", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Shares, new DateOnly(2020, 1, 1), 5m));
+        repo.AddInvestment(new StockInvestment("Investor1", "Inv1", "ISIN1"));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Shares, new DateOnly(2020, 1, 1), 5m));
         repo.AddQuote("ISIN1", new DateOnly(2020, 6, 2), 100m);
 
         decimal result = Calculate(repo, "Investor1");
@@ -94,12 +82,12 @@ public sealed class PortfolioCalculatorTests
     public void RealEstate_SumsEstateAndBuildingValues()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "Inv1", InvestmentType.RealEstate, null, "Berlin", null));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Estate, new DateOnly(2019, 1, 1), 300_000m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Estate, new DateOnly(2019, 6, 1), -1_000m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Building, new DateOnly(2019, 1, 1), 400_000m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Building, new DateOnly(2020, 1, 1), 2_000m));
-        repo.AddTransaction(new Transaction("Inv1", TransactionTypes.Building, new DateOnly(2020, 6, 2), 999_999m));
+        repo.AddInvestment(new RealEstateInvestment("Investor1", "Inv1", "Berlin"));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Estate, new DateOnly(2019, 1, 1), 300_000m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Estate, new DateOnly(2019, 6, 1), -1_000m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Building, new DateOnly(2019, 1, 1), 400_000m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Building, new DateOnly(2020, 1, 1), 2_000m));
+        repo.AddTransaction(new Transaction("Inv1", TransactionType.Building, new DateOnly(2020, 6, 2), 999_999m));
 
         decimal result = Calculate(repo, "Investor1");
 
@@ -110,11 +98,11 @@ public sealed class PortfolioCalculatorTests
     public void Fund_MultipliesShareByFundPortfolioValue()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "InvF", InvestmentType.Fund, null, null, "Fund1"));
-        repo.AddTransaction(new Transaction("InvF", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.5m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvF", "Fund1"));
+        repo.AddTransaction(new Transaction("InvF", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.5m));
 
-        repo.AddInvestment(new Investment("Fund1", "InvS", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("InvS", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 100m));
+        repo.AddInvestment(new StockInvestment("Fund1", "InvS", "ISIN1"));
+        repo.AddTransaction(new Transaction("InvS", TransactionType.Shares, new DateOnly(2019, 1, 1), 100m));
         repo.AddQuote("ISIN1", RefDate, 100m);
 
         decimal result = Calculate(repo, "Investor1");
@@ -126,14 +114,14 @@ public sealed class PortfolioCalculatorTests
     public void Fund_CanBeNested()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "InvF1", InvestmentType.Fund, null, null, "Fund1"));
-        repo.AddTransaction(new Transaction("InvF1", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 1.0m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvF1", "Fund1"));
+        repo.AddTransaction(new Transaction("InvF1", TransactionType.Percentage, new DateOnly(2019, 1, 1), 1.0m));
 
-        repo.AddInvestment(new Investment("Fund1", "InvF2", InvestmentType.Fund, null, null, "Fund2"));
-        repo.AddTransaction(new Transaction("InvF2", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.5m));
+        repo.AddInvestment(new FundInvestment("Fund1", "InvF2", "Fund2"));
+        repo.AddTransaction(new Transaction("InvF2", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.5m));
 
-        repo.AddInvestment(new Investment("Fund2", "InvS", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("InvS", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 10m));
+        repo.AddInvestment(new StockInvestment("Fund2", "InvS", "ISIN1"));
+        repo.AddTransaction(new Transaction("InvS", TransactionType.Shares, new DateOnly(2019, 1, 1), 10m));
         repo.AddQuote("ISIN1", RefDate, 100m);
 
         decimal result = Calculate(repo, "Investor1");
@@ -145,13 +133,13 @@ public sealed class PortfolioCalculatorTests
     public void InvestorPortfolio_SumsAllInvestments()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "Stock1", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("Stock1", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 2m));
+        repo.AddInvestment(new StockInvestment("Investor1", "Stock1", "ISIN1"));
+        repo.AddTransaction(new Transaction("Stock1", TransactionType.Shares, new DateOnly(2019, 1, 1), 2m));
         repo.AddQuote("ISIN1", RefDate, 50m);
 
-        repo.AddInvestment(new Investment("Investor1", "Estate1", InvestmentType.RealEstate, null, "Berlin", null));
-        repo.AddTransaction(new Transaction("Estate1", TransactionTypes.Estate, new DateOnly(2019, 1, 1), 100m));
-        repo.AddTransaction(new Transaction("Estate1", TransactionTypes.Building, new DateOnly(2019, 1, 1), 200m));
+        repo.AddInvestment(new RealEstateInvestment("Investor1", "Estate1", "Berlin"));
+        repo.AddTransaction(new Transaction("Estate1", TransactionType.Estate, new DateOnly(2019, 1, 1), 100m));
+        repo.AddTransaction(new Transaction("Estate1", TransactionType.Building, new DateOnly(2019, 1, 1), 200m));
 
         decimal result = Calculate(repo, "Investor1");
 
@@ -170,10 +158,10 @@ public sealed class PortfolioCalculatorTests
     public void Breakdown_LookThrough_TotalEqualsPortfolioValue()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "InvF", InvestmentType.Fund, null, null, "Fund1"));
-        repo.AddTransaction(new Transaction("InvF", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.5m));
-        repo.AddInvestment(new Investment("Fund1", "InvS", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("InvS", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 100m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvF", "Fund1"));
+        repo.AddTransaction(new Transaction("InvF", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.5m));
+        repo.AddInvestment(new StockInvestment("Fund1", "InvS", "ISIN1"));
+        repo.AddTransaction(new Transaction("InvS", TransactionType.Shares, new DateOnly(2019, 1, 1), 100m));
         repo.AddQuote("ISIN1", RefDate, 100m);
 
         var calculator = new PortfolioCalculator(repo);
@@ -188,15 +176,15 @@ public sealed class PortfolioCalculatorTests
     public void Breakdown_LookThrough_AggregatesStockExposureAcrossFunds()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "InvFa", InvestmentType.Fund, null, null, "FundA"));
-        repo.AddTransaction(new Transaction("InvFa", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.5m));
-        repo.AddInvestment(new Investment("Investor1", "InvFb", InvestmentType.Fund, null, null, "FundB"));
-        repo.AddTransaction(new Transaction("InvFb", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.25m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvFa", "FundA"));
+        repo.AddTransaction(new Transaction("InvFa", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.5m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvFb", "FundB"));
+        repo.AddTransaction(new Transaction("InvFb", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.25m));
 
-        repo.AddInvestment(new Investment("FundA", "StockA", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("StockA", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 10m));
-        repo.AddInvestment(new Investment("FundB", "StockB", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("StockB", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 20m));
+        repo.AddInvestment(new StockInvestment("FundA", "StockA", "ISIN1"));
+        repo.AddTransaction(new Transaction("StockA", TransactionType.Shares, new DateOnly(2019, 1, 1), 10m));
+        repo.AddInvestment(new StockInvestment("FundB", "StockB", "ISIN1"));
+        repo.AddTransaction(new Transaction("StockB", TransactionType.Shares, new DateOnly(2019, 1, 1), 20m));
         repo.AddQuote("ISIN1", RefDate, 100m);
 
         var calculator = new PortfolioCalculator(repo);
@@ -213,13 +201,13 @@ public sealed class PortfolioCalculatorTests
     public void GetChildren_ReconcilesWithPortfolioValueAtEachLevel()
     {
         var repo = new FakeRepository();
-        repo.AddInvestment(new Investment("Investor1", "InvF", InvestmentType.Fund, null, null, "Fund1"));
-        repo.AddTransaction(new Transaction("InvF", TransactionTypes.Percentage, new DateOnly(2019, 1, 1), 0.5m));
-        repo.AddInvestment(new Investment("Investor1", "InvDirect", InvestmentType.Stock, "ISIN2", null, null));
-        repo.AddTransaction(new Transaction("InvDirect", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 5m));
+        repo.AddInvestment(new FundInvestment("Investor1", "InvF", "Fund1"));
+        repo.AddTransaction(new Transaction("InvF", TransactionType.Percentage, new DateOnly(2019, 1, 1), 0.5m));
+        repo.AddInvestment(new StockInvestment("Investor1", "InvDirect", "ISIN2"));
+        repo.AddTransaction(new Transaction("InvDirect", TransactionType.Shares, new DateOnly(2019, 1, 1), 5m));
         repo.AddQuote("ISIN2", RefDate, 100m);
-        repo.AddInvestment(new Investment("Fund1", "InvS", InvestmentType.Stock, "ISIN1", null, null));
-        repo.AddTransaction(new Transaction("InvS", TransactionTypes.Shares, new DateOnly(2019, 1, 1), 100m));
+        repo.AddInvestment(new StockInvestment("Fund1", "InvS", "ISIN1"));
+        repo.AddTransaction(new Transaction("InvS", TransactionType.Shares, new DateOnly(2019, 1, 1), 100m));
         repo.AddQuote("ISIN1", RefDate, 100m);
 
         var calculator = new PortfolioCalculator(repo);
@@ -230,7 +218,7 @@ public sealed class PortfolioCalculatorTests
         Assert.Equal(5_500m, total);
 
         PortfolioNode fundNode = roots.Single(node => node.Type == InvestmentType.Fund);
-        IReadOnlyList<PortfolioNode> fundChildren = calculator.GetChildren(fundNode.FundOwnerId!, RefDate, fundNode.ChildWeight);
+        IReadOnlyList<PortfolioNode> fundChildren = calculator.GetChildren(fundNode.FundId!, RefDate, fundNode.ChildWeight);
         Assert.Equal(fundNode.Value, fundChildren.Sum(node => node.Value));
     }
 
