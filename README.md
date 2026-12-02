@@ -1,5 +1,15 @@
 # Portfolio Calculator
 
+[![license MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![C#](https://img.shields.io/badge/C%23-239120)
+![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)
+![WPF](https://img.shields.io/badge/WPF-512BD4)
+
+[![GitHub Sponsors](https://img.shields.io/github/sponsors/makarov-mm?style=flat&logo=github)](https://github.com/sponsors/makarov-mm)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/makarov-mm/)
+[![Threads](https://img.shields.io/badge/Threads-000000?logo=threads&logoColor=white)](https://www.threads.net/@m.m.makarov)
+[![Instagram](https://img.shields.io/badge/Instagram-E4405F?logo=instagram&logoColor=white)](https://www.instagram.com/m.m.makarov/)
+
 A small C# console and Windows (WPF) application that calculates the value of an investor's portfolio for a given reference date.
 
 The portfolio may contain stocks, real estate investments and funds. Funds can contain other investments, including nested funds.
@@ -118,6 +128,4 @@ Nested funds are supported. Circular fund references are detected and rejected.
 
 ## Support
 
-If you found this project interesting or useful, you can support my work:
-
-[![GitHub Sponsors](https://img.shields.io/github/sponsors/makarov-mm?style=flat&logo=github)](https://github.com/sponsors/makarov-mm)
+If you found this project interesting or useful, you can [support my work on GitHub Sponsors](https://github.com/sponsors/makarov-mm).
